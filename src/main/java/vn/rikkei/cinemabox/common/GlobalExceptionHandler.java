@@ -1,9 +1,11 @@
 package vn.rikkei.cinemabox.common;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -12,8 +14,10 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import vn.rikkei.cinemabox.payment.PaymentFailedException;
 
 /**
  * Xử lý lỗi tập trung: chuyển exception thành ApiError.
@@ -54,16 +58,37 @@ public class GlobalExceptionHandler {
             HttpMessageNotReadableException.class,
             MethodArgumentTypeMismatchException.class,
             MissingServletRequestParameterException.class,
+            HandlerMethodValidationException.class,
+            ConstraintViolationException.class,
             BadRequestException.class})
     public ResponseEntity<ApiError> handleBadRequest(Exception ex, HttpServletRequest req) {
         String message = (ex instanceof BadRequestException) ? ex.getMessage() : "Yêu cầu không hợp lệ";
         return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", message, req, List.of());
     }
 
-    /** Trùng email -> 409 CONFLICT. */
-    @ExceptionHandler(DuplicateException.class)
-    public ResponseEntity<ApiError> handleDuplicate(DuplicateException ex, HttpServletRequest req) {
-        return build(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage(), req, List.of());
+    /** Trùng email (kiểm tra nghiệp vụ hoặc race condition UNIQUE trong DB) -> 409 CONFLICT. */
+    @ExceptionHandler({DuplicateException.class, DataIntegrityViolationException.class})
+    public ResponseEntity<ApiError> handleDuplicate(Exception ex, HttpServletRequest req) {
+        String message = (ex instanceof DuplicateException) ? ex.getMessage() : "Dữ liệu bị trùng hoặc vi phạm ràng buộc";
+        return build(HttpStatus.CONFLICT, "CONFLICT", message, req, List.of());
+    }
+
+    /** Không đủ ghế trống -> 409 NOT_ENOUGH_SEATS. */
+    @ExceptionHandler(NotEnoughSeatsException.class)
+    public ResponseEntity<ApiError> handleNotEnoughSeats(NotEnoughSeatsException ex, HttpServletRequest req) {
+        return build(HttpStatus.CONFLICT, "NOT_ENOUGH_SEATS", ex.getMessage(), req, List.of());
+    }
+
+    /** Trạng thái không hợp lệ (ví dụ huỷ vé đã huỷ) -> 409 INVALID_STATE. */
+    @ExceptionHandler(InvalidStateException.class)
+    public ResponseEntity<ApiError> handleInvalidState(InvalidStateException ex, HttpServletRequest req) {
+        return build(HttpStatus.CONFLICT, "INVALID_STATE", ex.getMessage(), req, List.of());
+    }
+
+    /** Cổng thanh toán từ chối -> 402 PAYMENT_FAILED. */
+    @ExceptionHandler(PaymentFailedException.class)
+    public ResponseEntity<ApiError> handlePaymentFailed(PaymentFailedException ex, HttpServletRequest req) {
+        return build(HttpStatus.PAYMENT_REQUIRED, "PAYMENT_FAILED", ex.getMessage(), req, List.of());
     }
 
     /** Lưới an toàn cuối cùng: lỗi chưa được xử lý riêng sẽ thành 500. */
